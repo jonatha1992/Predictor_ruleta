@@ -124,10 +124,30 @@ class Predictor:
         Genera predicciones a partir del modelo, actualiza el historial y los números a jugar.
         """
         if self.contador.ingresados > self.hiperparametros.numerosAnteriores:
-            # Crear la secuencia de entrada para el modelo
-            secuencia_entrada = np.array(
-                self.contador.numeros[-self.hiperparametros.numerosAnteriores:]
-            ).reshape(1, self.hiperparametros.numerosAnteriores, 1)
+            ultimos_numeros = self.contador.numeros[-self.hiperparametros.numerosAnteriores:]
+            expected_shape = getattr(self.model, "input_shape", None)
+
+            # Ajustar la dimensión según si el modelo espera secuencias 2D (Embedding) o 3D (RNN)
+            if expected_shape and len(expected_shape) == 2:
+                expected_len = expected_shape[1]
+                if expected_len is not None and expected_len != len(ultimos_numeros):
+                    if expected_len > len(ultimos_numeros):
+                        secuencia_entrada = np.pad(
+                            np.array(ultimos_numeros),
+                            (expected_len - len(ultimos_numeros), 0),
+                            mode="constant",
+                        ).reshape(1, expected_len)
+                    else:
+                        secuencia_entrada = np.array(ultimos_numeros[-expected_len:]).reshape(1, expected_len)
+                else:
+                    secuencia_entrada = np.array(ultimos_numeros).reshape(1, -1)
+            elif expected_shape and len(expected_shape) == 3:
+                features = expected_shape[2] if expected_shape[2] is not None else 1
+                seq_len = expected_shape[1] if expected_shape[1] is not None else len(ultimos_numeros)
+                secuencia_entrada = np.array(ultimos_numeros[-seq_len:]).reshape(1, seq_len, features)
+            else:
+                secuencia_entrada = np.array(ultimos_numeros).reshape(1, -1)
+
             predicciones = self.model.predict(secuencia_entrada, verbose=0)
 
             # Convertir las predicciones en un formato manejable
@@ -229,14 +249,14 @@ class Predictor:
         for item in self.historial_predecidos[:]:
             if item.numero in numeros_con_prob_0:
                 self.historial_predecidos.remove(item)
-
-        logging.debug(f"Número {item.numero} eliminado del historial.")
+                logging.debug(f"Número {item.numero} eliminado del historial.")
         logging.debug("Finalizada verificación de probabilidad cero.")
 
     def verificar_resultados(self, numero_salido: int):
         # Obtener el índice de la última fila del DataFrame
         indice_actual = len(self.df_nuevo) - 1
 
+        acierto = False
         # Variables para marcar vecinos acertados
         es_vecino1lugar = False
         es_vecino2lugar = False
